@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { z } from 'zod';
 import type { RiskLevel, UserProfile } from './shared/types.ts';
@@ -262,10 +263,17 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+
   if (!isProduction) {
     const { createServer } = await import('vite');
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: { server: httpServer },
+        watch: null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -282,7 +290,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LinkGuard server listening on http://0.0.0.0:${PORT} (${getAuthProviderMode()} mode)`);
   });
 }
