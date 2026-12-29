@@ -502,8 +502,8 @@ export function AuthScreen({ authProvider, onAuthenticated }: AuthScreenProps) {
                 {mode === 'login' && showHelp && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-600">
                     {authProvider === 'supabase'
-                      ? 'Confirm your email address if you recently signed up, or reset your password from your Supabase project Authentication panel.'
-                      : 'Verify your email and password match the account you registered in this workspace. Create a new account anytime if needed.'}
+                      ? 'Confirm your email address if you recently signed up, or ask your workspace administrator to send a password reset link.'
+                      : 'Double-check your email and password match the account you created, or switch to Sign up to register a new account.'}
                   </div>
                 )}
 
@@ -529,9 +529,8 @@ export function AuthScreen({ authProvider, onAuthenticated }: AuthScreenProps) {
                   aria-hidden="true"
                 />
                 <span>
-                  {authProvider === 'supabase'
-                    ? 'Protected by Supabase Auth with strict Row Level Security on every saved scan record.'
-                    : 'Protected with salted password hashing and server-verified sessions. Set SUPABASE_URL and SUPABASE_ANON_KEY on Render for Supabase Auth.'}
+                  Protected with encrypted password hashing, verified sessions, and
+                  private per-account scan isolation.
                 </span>
               </div>
             </div>
