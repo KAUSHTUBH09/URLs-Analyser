@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "LinkGuard",
+  "description": "URL security analysis dashboard with risk scoring, suspicious pattern detection, persistent scan history, and authenticated user accounts.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
