@@ -125,8 +125,19 @@ app.get('/api/config', (_req, res) => {
   res.json({ authProvider: getAuthProviderMode() });
 });
 
+// Lightweight uptime check endpoint (supports HEAD and GET for UptimeRobot / Cron monitors)
+app.head('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).end();
+});
+
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    ok: true,
+    service: 'linkguard',
+    uptime: Math.round(process.uptime()),
+  });
 });
 
 // Phase 4: Authentication routes
@@ -292,7 +303,37 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LinkGuard server listening on http://0.0.0.0:${PORT} (${getAuthProviderMode()} mode)`);
+
+    // Gentle self-ping only when explicitly running on Render / KEEP_ALIVE_URL in production
+    const keepAliveBase = (
+      process.env.KEEP_ALIVE_URL ||
+      (isProduction ? process.env.RENDER_EXTERNAL_URL : '') ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+
+    if (keepAliveBase && /^https?:\/\//i.test(keepAliveBase)) {
+      const intervalMs = 12 * 60 * 1000; // every 12 minutes
+      const timer = setInterval(() => {
+        fetch(`${keepAliveBase}/api/health`, { method: 'GET' }).catch(() => {
+          // Non-fatal keep-alive miss
+        });
+      }, intervalMs);
+      timer.unref();
+    }
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}. Closing server gracefully...`);
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

@@ -7,6 +7,12 @@ import type {
   UserProfile,
 } from '../../shared/types';
 
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 async function requestJson<T>(
   path: string,
   options: RequestInit = {},
@@ -20,20 +26,47 @@ async function requestJson<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, {
-    ...options,
-    headers,
-  });
+  const maxAttempts = options.method === 'DELETE' || options.method === 'POST' ? 1 : 3;
+  let lastError: Error | null = null;
 
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message =
-      typeof data?.error === 'string'
-        ? data.error
-        : `Request failed (${response.status})`;
-    throw new Error(message);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await fetch(path, {
+        ...options,
+        headers,
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (TRANSIENT_STATUSES.has(response.status) && attempt < maxAttempts) {
+          await delay(700 * attempt);
+          continue;
+        }
+        const message =
+          TRANSIENT_STATUSES.has(response.status)
+            ? 'The server is waking up from sleep. Please wait a few seconds and try again.'
+            : typeof data?.error === 'string'
+              ? data.error
+              : `Request failed (${response.status})`;
+        throw new Error(message);
+      }
+      return data as T;
+    } catch (err) {
+      if (err instanceof TypeError && attempt < maxAttempts) {
+        lastError = new Error('The server is waking up or unreachable. Retrying…');
+        await delay(700 * attempt);
+        continue;
+      }
+      if (err instanceof TypeError) {
+        throw new Error(
+          'Unable to reach the server right now (it may be waking up). Wait a moment and try again.'
+        );
+      }
+      throw err instanceof Error ? err : lastError ?? new Error('Request failed.');
+    }
   }
-  return data as T;
+
+  throw lastError ?? new Error('Unable to reach the server.');
 }
 
 export function fetchAppConfig(): Promise<AppConfigResponse> {

@@ -16,7 +16,7 @@ interface AuthScreenProps {
   onAuthenticated: (session: AuthSessionResponse) => void;
 }
 
-const PORTAL_IMAGE_PATH = '/src/assets/images/auth_enterprise_glass_1798560717219.jpg';
+const PORTAL_IMAGE_PATH = '/src/assets/images/auth_dark_cinematic_1798563203504.jpg';
 
 function evaluatePassword(pw: string) {
   const checks = {
@@ -149,19 +149,19 @@ export function AuthScreen({ authProvider, onAuthenticated }: AuthScreenProps) {
       <div className="mx-auto grid min-h-screen max-w-[1440px] grid-cols-1 items-stretch lg:grid-cols-12">
         {/* Left Enterprise Visual Showcase Panel */}
         <section className="relative hidden flex-col justify-between overflow-hidden lg:col-span-6 lg:m-5 lg:flex lg:rounded-2xl lg:border lg:border-slate-200/80">
-          {/* Architectural background photo with resilient gradient fallback */}
-          <div className="absolute inset-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950">
+          {/* Dark cinematic background photo with resilient gradient fallback */}
+          <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-slate-950 to-black">
             {!imageFailed && (
               <img
                 src={PORTAL_IMAGE_PATH}
-                alt="Modern glass enterprise architecture representing precision security"
+                alt="Dark cinematic glass architecture representing enterprise security"
                 referrerPolicy="no-referrer"
                 onError={() => setImageFailed(true)}
-                className="h-full w-full object-cover object-center"
+                className="h-full w-full object-cover object-center opacity-95"
               />
             )}
             <div
-              className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-900/58 to-slate-900/42"
+              className="absolute inset-0 bg-gradient-to-t from-black/88 via-slate-950/42 to-black/38"
               aria-hidden="true"
             />
           </div>

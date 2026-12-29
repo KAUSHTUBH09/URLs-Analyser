@@ -89,7 +89,12 @@ $$;
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
-  for each row execute function public.handle_new_user();`;
+  for each row execute function public.handle_new_user();
+
+insert into public.users (id, email, full_name)
+select id, coalesce(email, ''), coalesce(raw_user_meta_data->>'full_name', '')
+from auth.users
+on conflict (id) do nothing;`;
 
 export function SetupGuideView({ authProvider }: SetupGuideViewProps) {
   const [copiedSql, setCopiedSql] = useState(false);
