@@ -11,13 +11,103 @@ import type {
   UserProfile,
 } from '../shared/types.ts';
 
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function getSupabaseConfig() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const rawUrl =
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+  const rawKey =
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    '';
+
+  const url = stripWrappingQuotes(rawUrl).replace(/\/+$/, '');
+  const anonKey = stripWrappingQuotes(rawKey);
   if (!url || !anonKey) {
     return null;
   }
   return { url, anonKey };
+}
+
+function mapSupabaseAuthError(
+  error: { message?: string; status?: number },
+  action: 'register' | 'login'
+): AppError {
+  const rawMsg = (error.message || '').trim();
+  const lower = rawMsg.toLowerCase();
+
+  if (lower.includes('email not confirmed')) {
+    return new AppError(
+      'Your email is not confirmed yet. Check your inbox for the confirmation link, or turn off "Confirm email" in Supabase → Authentication → Providers → Email.',
+      403
+    );
+  }
+  if (lower.includes('email signups are disabled') || lower.includes('signups not allowed')) {
+    return new AppError(
+      'Email signups are disabled in Supabase. Go to Authentication → Providers → Email, turn "Enable Email provider" ON (keep "Confirm email" OFF), and click Save.',
+      403
+    );
+  }
+  if (
+    lower.includes('already registered') ||
+    lower.includes('already exists') ||
+    lower.includes('user already')
+  ) {
+    return new AppError(
+      'An account with this email already exists. Switch to Sign in instead.',
+      409
+    );
+  }
+  if (lower.includes('rate limit') || error.status === 429) {
+    return new AppError(
+      'Supabase rate limit reached. Wait a minute and try again, or turn off "Confirm email" in Supabase → Authentication → Providers → Email.',
+      429
+    );
+  }
+  if (
+    lower.includes('invalid api key') ||
+    lower.includes('apikey') ||
+    lower.includes('fetch failed') ||
+    lower.includes('enotfound') ||
+    lower.includes('invalid url')
+  ) {
+    return new AppError(
+      'Could not connect to Supabase. Verify SUPABASE_URL (https://xxx.supabase.co) and SUPABASE_ANON_KEY in your Render Environment Variables.',
+      502
+    );
+  }
+  if (lower.includes('database error saving new user')) {
+    return new AppError(
+      'Supabase could not save the user profile. Re-run supabase/schema.sql in Supabase SQL Editor and try again.',
+      500
+    );
+  }
+  if (lower.includes('invalid login credentials')) {
+    return new AppError(
+      'Incorrect email or password. Double-check your password (or confirm your email / sign up again).',
+      401
+    );
+  }
+  if (rawMsg) {
+    return new AppError(rawMsg, error.status && error.status >= 400 ? error.status : 400);
+  }
+  return new AppError(
+    action === 'register'
+      ? 'Registration failed. Please check your details and try again.'
+      : 'Sign in failed. Please check your email and password.',
+    action === 'register' ? 400 : 401
+  );
 }
 
 export function isSupabaseConfigured(): boolean {
@@ -284,10 +374,19 @@ export async function registerUser(input: {
     });
 
     if (error) {
-      throw new AppError(error.message || 'Registration failed.', 400);
+      console.error('Supabase signUp error:', error.message);
+      throw mapSupabaseAuthError(error, 'register');
     }
     if (!data.user) {
       throw new AppError('Registration did not return a user account.', 400);
+    }
+
+    // Supabase returns an empty identities array when email already exists and confirmation is enabled.
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new AppError(
+        'An account with this email already exists. Switch to Sign in (and check your email to confirm it if needed).',
+        409
+      );
     }
 
     if (!data.session) {
@@ -300,7 +399,8 @@ export async function registerUser(input: {
           createdAt: data.user.created_at ?? new Date().toISOString(),
         },
         requiresEmailConfirmation: true,
-        message: 'Account created. Check your email inbox to confirm your address before signing in.',
+        message:
+          'Account created! Check your email inbox to confirm your address before signing in—or turn off "Confirm email" in Supabase → Authentication → Providers → Email for instant login.',
       };
     }
 
@@ -353,8 +453,12 @@ export async function loginUser(input: {
       password: input.password,
     });
 
-    if (error || !data.session || !data.user) {
-      throw new AppError('Invalid email or password.', 401);
+    if (error) {
+      console.error('Supabase signIn error:', error.message);
+      throw mapSupabaseAuthError(error, 'login');
+    }
+    if (!data.session || !data.user) {
+      throw new AppError('Sign in did not return a valid session. Please try again.', 401);
     }
 
     const authedClient = createSupabaseClient(data.session.access_token);

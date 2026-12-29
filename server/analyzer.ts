@@ -215,7 +215,34 @@ export function validateAndNormalizeUrlInput(rawInput: string): {
   }
 }
 
+function extractWrappedRedirectUrl(parsed: URL): string | null {
+  const outer = parsed.toString();
+  for (const [, value] of parsed.searchParams.entries()) {
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    const colonIdx = lower.indexOf(':');
+    const scheme = colonIdx > 0 ? lower.slice(0, colonIdx + 1) : '';
+    const looksLikeUrl =
+      lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      DANGEROUS_SCHEMES.has(scheme);
+
+    if (looksLikeUrl && trimmed !== outer) {
+      const check = validateAndNormalizeUrlInput(trimmed);
+      if (check.valid && check.normalized) {
+        return check.normalized;
+      }
+    }
+  }
+  return null;
+}
+
 export function analyzeUrl(rawInput: string): UrlAnalysisResult {
+  return analyzeUrlInternal(rawInput, 0);
+}
+
+function analyzeUrlInternal(rawInput: string, depth: number): UrlAnalysisResult {
   const validation = validateAndNormalizeUrlInput(rawInput);
   if (!validation.valid || !validation.normalized) {
     throw new Error(validation.error ?? 'Invalid URL input.');
@@ -484,9 +511,12 @@ export function analyzeUrl(rawInput: string): UrlAnalysisResult {
     });
   }
 
-  // 9. Phishing keyword density across hostname + path
+  // 9. Phishing keyword density across hostname + path (token-boundary match avoids "author" matching "auth")
   const combinedInspect = `${hostname}${pathname}`.toLowerCase();
-  const matchedKeywords = PHISHING_KEYWORDS.filter((kw) => combinedInspect.includes(kw));
+  const matchedKeywords = PHISHING_KEYWORDS.filter((kw) => {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(combinedInspect);
+  });
   if (matchedKeywords.length >= 2) {
     const severe = matchedKeywords.length >= 3;
     recordFinding(
@@ -602,6 +632,64 @@ export function analyzeUrl(rawInput: string): UrlAnalysisResult {
     });
   }
 
+  // 13. Unwrap & inspect embedded redirect wrapper destinations (e.g. Google /url?q=...)
+  let wrappedTargetHost: string | null = null;
+  if (depth < 2) {
+    const wrappedTarget = extractWrappedRedirectUrl(parsed);
+    if (wrappedTarget) {
+      const targetResult = analyzeUrlInternal(wrappedTarget, depth + 1);
+      wrappedTargetHost = targetResult.hostname;
+      const targetFlagged = targetResult.findings.filter((f) => f.severity !== 'pass');
+
+      // Remove the generic pass row from check #12 if it was emitted
+      const cleanIdx = findings.findIndex((f) => f.id === 'clean-path-query');
+      if (cleanIdx !== -1) {
+        findings.splice(cleanIdx, 1);
+      }
+
+      if (targetFlagged.length > 0) {
+        // Ensure the wrapper warning itself is clearly recorded
+        const hasRedirectRow = findings.some((f) => f.id === 'redirect-or-sensitive-params');
+        if (!hasRedirectRow) {
+          recordFinding(
+            {
+              id: 'redirect-wrapper',
+              title: 'Redirect wrapper hides destination',
+              category: 'Redirect',
+              severity: 'medium',
+              points: 12,
+              detail: `This link on "${hostname}" forwards visitors to "${targetResult.hostname}". Wrapped redirects are commonly used to bypass trust checks.`,
+            },
+            `Inspect the final destination ("${targetResult.hostname}") directly instead of relying on the outer redirect host.`
+          );
+        }
+
+        for (const tf of targetFlagged) {
+          recordFinding({
+            id: `wrapped-${tf.id}`,
+            title: `Target: ${tf.title}`,
+            category: tf.category,
+            severity: tf.severity,
+            points: tf.points,
+            detail: `Inside wrapped destination "${targetResult.hostname}": ${tf.detail}`,
+          });
+        }
+        for (const rec of targetResult.recommendations) {
+          recommendations.add(rec);
+        }
+      } else if (!findings.some((f) => f.id === 'redirect-or-sensitive-params')) {
+        recordFinding({
+          id: 'redirect-wrapper-clean',
+          title: `Redirects to ${targetResult.hostname}`,
+          category: 'Redirect',
+          severity: 'low',
+          points: 5,
+          detail: `This URL wraps a redirect to "${targetResult.hostname}". Static inspection of the destination found no structural red flags.`,
+        });
+      }
+    }
+  }
+
   // Sort findings so flagged issues appear first by severity, then passed checks.
   const severityOrder: Record<SecurityFinding['severity'], number> = {
     critical: 0,
@@ -630,11 +718,17 @@ export function analyzeUrl(rawInput: string): UrlAnalysisResult {
         ? 'All structural security checks passed. No suspicious URL patterns were identified.'
         : `Low risk overall with ${flaggedCount} minor observation${flaggedCount === 1 ? '' : 's'} to review before visiting.`;
   } else if (riskLevel === 'Medium') {
-    summary = `Moderate risk: ${flaggedCount} suspicious pattern${flaggedCount === 1 ? '' : 's'} detected. Exercise caution and confirm the destination before interacting.`;
+    summary = wrappedTargetHost
+      ? `Moderate risk: redirect on ${hostname} points to ${wrappedTargetHost} with ${flaggedCount} pattern${flaggedCount === 1 ? '' : 's'} to review.`
+      : `Moderate risk: ${flaggedCount} suspicious pattern${flaggedCount === 1 ? '' : 's'} detected. Exercise caution and confirm the destination before interacting.`;
   } else if (riskLevel === 'High') {
-    summary = `High risk: ${flaggedCount} security warning${flaggedCount === 1 ? '' : 's'} detected. Do not enter passwords or download files from this link.`;
+    summary = wrappedTargetHost
+      ? `High risk: redirect on ${hostname} conceals a suspicious destination (${wrappedTargetHost}). Do not enter passwords or download files.`
+      : `High risk: ${flaggedCount} security warning${flaggedCount === 1 ? '' : 's'} detected. Do not enter passwords or download files from this link.`;
   } else {
-    summary = `Critical risk: strong phishing or malicious URL indicators detected (${flaggedCount} warning${flaggedCount === 1 ? '' : 's'}). Avoid opening this link.`;
+    summary = wrappedTargetHost
+      ? `Critical risk: redirect on ${hostname} conceals a high-risk destination (${wrappedTargetHost}). Avoid opening this link.`
+      : `Critical risk: strong phishing or malicious URL indicators detected (${flaggedCount} warning${flaggedCount === 1 ? '' : 's'}). Avoid opening this link.`;
   }
 
   return {
